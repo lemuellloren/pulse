@@ -32,42 +32,45 @@ export default function WorldMap({
   const meMarkerRef = useRef<Marker | null>(null);
   const [ready, setReady] = useState(false);
 
-  // Marker click handlers are bound once, so read the live click handler +
-  // connectability through refs (synced in an effect, never during render).
   const onPeerClickRef = useRef(onPeerClick);
   const canConnectRef = useRef(canConnect);
+
   useEffect(() => {
     onPeerClickRef.current = onPeerClick;
     canConnectRef.current = canConnect;
   });
 
-  // Initialise the map once.
   useEffect(() => {
     if (!TOKEN || !containerRef.current) return;
+
     let cancelled = false;
     const markers = markersRef.current;
 
     (async () => {
       const mapboxgl = (await import("mapbox-gl")).default;
+
       if (cancelled || !containerRef.current) return;
+
       mapboxgl.accessToken = TOKEN;
+
       const map = new mapboxgl.Map({
         container: containerRef.current,
         style: "mapbox://styles/mapbox/dark-v11",
-        // Open centered on the user if we know where they are, else world view.
         center: me ? [me.lng, me.lat] : [0, 20],
         zoom: me ? 4 : 1.4,
         attributionControl: true,
       });
+
       map.on("load", () => {
         if (!cancelled) setReady(true);
       });
+
       mapRef.current = map;
     })();
 
     return () => {
       cancelled = true;
-      markers.forEach((m) => m.remove());
+      markers.forEach((marker) => marker.remove());
       markers.clear();
       meMarkerRef.current?.remove();
       meMarkerRef.current = null;
@@ -75,25 +78,25 @@ export default function WorldMap({
       mapRef.current = null;
       setReady(false);
     };
-    // `me` is only read for the initial center; we don't want to re-init on change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Show / move the user's own "you are here" pin.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !me) return;
+
     let cancelled = false;
 
     (async () => {
       const mapboxgl = (await import("mapbox-gl")).default;
       if (cancelled) return;
+
       if (!meMarkerRef.current) {
         const el = document.createElement("div");
         el.className = "pulse-me";
         el.title = "You are here";
-        el.innerHTML = `<span class="pulse-me-label">Me</span>📍`;
-        // anchor "bottom" → the pin's tip sits on the exact coordinate.
+        el.innerHTML = `<span class="pulse-me-label">You</span>📍`;
+
         meMarkerRef.current = new mapboxgl.Marker({
           element: el,
           anchor: "bottom",
@@ -110,39 +113,60 @@ export default function WorldMap({
     };
   }, [me, ready]);
 
-  // Reconcile markers whenever the peer list changes (or the map becomes ready).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
+
     let cancelled = false;
 
     (async () => {
       const mapboxgl = (await import("mapbox-gl")).default;
       if (cancelled) return;
+
       const markers = markersRef.current;
       const seen = new Set<string>();
 
       for (const peer of peers) {
         seen.add(peer.id);
+
         let marker = markers.get(peer.id);
+
         if (!marker) {
           const el = document.createElement("button");
           el.className = "pulse-dot";
           el.style.background = dotColor(peer.id);
           el.title = "Tap to connect";
-          el.addEventListener("click", (e) => {
-            e.stopPropagation();
-            if (canConnectRef.current) onPeerClickRef.current(peer.id);
+          el.setAttribute("aria-label", "Connect to stranger");
+
+          el.addEventListener("click", (event) => {
+            event.stopPropagation();
+
+            if (canConnectRef.current) {
+              onPeerClickRef.current(peer.id);
+            }
           });
+
           marker = new mapboxgl.Marker({ element: el })
             .setLngLat([peer.lng, peer.lat])
             .addTo(map);
+
           markers.set(peer.id, marker);
+        } else {
+          marker.setLngLat([peer.lng, peer.lat]);
         }
+
         marker.getElement().style.opacity = peer.busy ? "0.35" : "1";
+        marker.getElement().style.cursor = peer.busy
+          ? "not-allowed"
+          : "pointer";
+        marker
+          .getElement()
+          .setAttribute(
+            "aria-label",
+            peer.busy ? "Stranger is busy" : "Available stranger",
+          );
       }
 
-      // Drop markers for peers that went offline / got filtered out.
       for (const [id, marker] of markers) {
         if (!seen.has(id)) {
           marker.remove();
@@ -156,13 +180,16 @@ export default function WorldMap({
     };
   }, [peers, ready]);
 
+  const availableCount = peers.filter((peer) => !peer.busy).length;
+  const busyCount = peers.length - availableCount;
+
   return (
-    <div className="absolute inset-0">
-      <div ref={containerRef} className="h-full w-full bg-zinc-900" />
+    <div className="absolute inset-0 bg-zinc-950">
+      <div ref={containerRef} className="absolute inset-0 h-full w-full" />
 
       {!TOKEN && (
-        <div className="absolute inset-0 flex items-center justify-center p-6 text-center">
-          <p className="max-w-md rounded-lg bg-zinc-800 p-4 text-sm text-zinc-200">
+        <div className="absolute inset-0 z-10 flex items-center justify-center p-6 text-center">
+          <p className="max-w-md rounded-2xl border border-white/10 bg-zinc-900 p-5 text-sm text-zinc-200 shadow-xl">
             Set{" "}
             <code className="text-emerald-400">NEXT_PUBLIC_MAPBOX_TOKEN</code>{" "}
             in <code>.env</code> to load the map.
@@ -170,10 +197,65 @@ export default function WorldMap({
         </div>
       )}
 
-      {/* Online count */}
-      <div className="absolute bottom-4 left-4 rounded-full bg-zinc-900/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur">
-        {peers.length} online
+      {/* Top branding */}
+      <header className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-3 rounded-2xl border border-white/10 bg-zinc-950/85 px-4 py-3 shadow-xl backdrop-blur-xl sm:left-6 sm:top-6">
+        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-400/15 text-lg font-bold text-emerald-400">
+          P
+        </div>
+        <div>
+          <h1 className="text-lg font-bold tracking-tight text-white">
+            Pulse<span className="text-emerald-400">.</span>
+          </h1>
+          <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500">
+            Meet beyond boundaries
+          </p>
+        </div>
+      </header>
+
+      {/* Online status */}
+      <div className="absolute bottom-5 left-4 z-10 flex items-center gap-3 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3 shadow-xl backdrop-blur-xl sm:bottom-6 sm:left-6">
+        <div className="relative flex h-3 w-3">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50" />
+          <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
+        </div>
+
+        <div>
+          <p className="text-sm font-semibold text-white">
+            {peers.length} online
+          </p>
+          <p className="text-[11px] text-zinc-500">
+            {availableCount} available · {busyCount} busy
+          </p>
+        </div>
       </div>
+
+      {/* Map legend */}
+      <div className="absolute bottom-5 right-4 z-10 rounded-2xl border border-white/10 bg-zinc-950/90 p-3 shadow-xl backdrop-blur-xl sm:bottom-6 sm:right-6">
+        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          Map legend
+        </p>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 text-xs text-zinc-300">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+            Available
+          </div>
+          <div className="flex items-center gap-2 text-xs text-zinc-300">
+            <span className="h-2.5 w-2.5 rounded-full bg-zinc-500 opacity-50" />
+            Busy
+          </div>
+          <div className="flex items-center gap-2 text-xs text-zinc-300">
+            <span className="text-sm">📍</span>
+            Your location
+          </div>
+        </div>
+      </div>
+
+      {!canConnect && (
+        <div className="absolute left-1/2 top-6 z-10 -translate-x-1/2 rounded-full border border-amber-400/20 bg-zinc-950/90 px-4 py-2 text-xs font-medium text-amber-300 shadow-lg backdrop-blur-xl">
+          Finish your current connection first
+        </div>
+      )}
     </div>
   );
 }

@@ -41,12 +41,16 @@ export class PeerSession {
     };
 
     this.pc.onnegotiationneeded = async () => {
+
       try {
         this.makingOffer = true;
         await this.pc.setLocalDescription();
+
         if (this.pc.localDescription) {
           this.cb.onSignal("offer", JSON.stringify(this.pc.localDescription));
         }
+      } catch (error) {
+        console.error("[WebRTC] Offer creation failed:", error);
       } finally {
         this.makingOffer = false;
       }
@@ -76,7 +80,7 @@ export class PeerSession {
     dc.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data as string);
-        if (msg.t === "chat" && typeof msg.text === "string") {
+        if (msg.t === "msg" && typeof msg.text === "string") {
           this.cb.onChat(msg.text);
         } else if (msg.t === "ctrl" && typeof msg.ctrl === "string") {
           this.cb.onControl(msg.ctrl as PeerControl);
@@ -107,8 +111,8 @@ export class PeerSession {
     this.ignoreOffer = !this.polite && offerCollision;
     if (this.ignoreOffer) return;
 
-    await this.flushPendingCandidates();
     await this.pc.setRemoteDescription(desc);
+    await this.flushPendingCandidates();
     if (desc.type === "offer") {
       await this.pc.setLocalDescription();
       if (this.pc.localDescription) {

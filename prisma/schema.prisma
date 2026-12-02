@@ -32,3 +32,17 @@ model Signal {
 
   @@index([toId])
 }
+
+model Connection {
+  id          String   @id @default(uuid())
+  initiatorId String
+  recipientId String
+  status      String   @default("pending")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([initiatorId, recipientId])
+  @@index([initiatorId])
+  @@index([recipientId])
+  @@index([status])
+}

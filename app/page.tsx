@@ -38,6 +38,8 @@ export default function Home() {
   } | null>(null);
 
   const [conn, _setConn] = useState<Conn>({ kind: "idle" });
+  const [connectionDuration, setConnectionDuration] = useState(0);
+  const connectionStartedAt = useRef<number | null>(null);
   const connRef = useRef<Conn>(conn);
 
   const setConn = (c: Conn) => {
@@ -60,7 +62,7 @@ export default function Home() {
   const peerRef = useRef<PeerSession | null>(null);
   const msgId = useRef(0);
   const requestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimer = useRef<number | null>(null);
 
   function showNotice(text: string) {
     setNotice(text);
@@ -102,6 +104,9 @@ export default function Home() {
     peerRef.current?.close();
     peerRef.current = null;
 
+    connectionStartedAt.current = null;
+    setConnectionDuration(0);
+
     setLocalStream(null);
     setRemoteStream(null);
     setVideo("none");
@@ -131,6 +136,8 @@ export default function Home() {
 
       onChannelOpen: () => {
         if (peerRef.current === ps) {
+          connectionStartedAt.current = Date.now();
+          setConnectionDuration(0);
           setConn({ kind: "connected", peerId });
         }
       },
@@ -415,6 +422,27 @@ export default function Home() {
     processSignalRef.current = processSignal;
   });
 
+  // Update the connection duration while the data channel is open.
+  useEffect(() => {
+    if (conn.kind !== "connected" || !connectionStartedAt.current) {
+      return;
+    }
+
+    const updateDuration = () => {
+      if (connectionStartedAt.current !== null) {
+        setConnectionDuration(
+          Math.floor((Date.now() - connectionStartedAt.current) / 1000),
+        );
+      }
+    };
+
+    updateDuration();
+
+    const timer = window.setInterval(updateDuration, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [conn.kind]);
+
   useEffect(() => {
     if (phase !== "live") return;
 
@@ -487,6 +515,14 @@ export default function Home() {
 
   const inChat = conn.kind === "connecting" || conn.kind === "connected";
 
+  const formattedDuration = [
+    Math.floor(connectionDuration / 3600),
+    Math.floor((connectionDuration % 3600) / 60),
+    connectionDuration % 60,
+  ]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+
   return (
     <main className="fixed inset-0 overflow-hidden">
       <WorldMap
@@ -494,6 +530,8 @@ export default function Home() {
         me={myLocation}
         onPeerClick={requestConnection}
         canConnect={conn.kind === "idle"}
+        connectionDuration={connectionDuration}
+        formattedDuration={formattedDuration}
       />
 
       {/* Notification */}

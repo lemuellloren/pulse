@@ -9,9 +9,11 @@ const TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
 
 function dotColor(id: string): string {
   let hash = 0;
+
   for (let i = 0; i < id.length; i++) {
     hash = (hash * 31 + id.charCodeAt(i)) | 0;
   }
+
   return `hsl(${Math.abs(hash) % 360}, 70%, 60%)`;
 }
 
@@ -20,16 +22,21 @@ export default function WorldMap({
   me,
   onPeerClick,
   canConnect,
+  connectionDuration,
+  formattedDuration,
 }: {
   peers: PeerDot[];
   me: { lat: number; lng: number } | null;
   onPeerClick: (id: string) => void;
   canConnect: boolean;
+  connectionDuration: number;
+  formattedDuration: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapboxMap | null>(null);
   const markersRef = useRef<Map<string, Marker>>(new Map());
   const meMarkerRef = useRef<Marker | null>(null);
+
   const [ready, setReady] = useState(false);
 
   const onPeerClickRef = useRef(onPeerClick);
@@ -40,6 +47,7 @@ export default function WorldMap({
     canConnectRef.current = canConnect;
   });
 
+  // Initialize map
   useEffect(() => {
     if (!TOKEN || !containerRef.current) return;
 
@@ -70,29 +78,37 @@ export default function WorldMap({
 
     return () => {
       cancelled = true;
+
       markers.forEach((marker) => marker.remove());
       markers.clear();
+
       meMarkerRef.current?.remove();
       meMarkerRef.current = null;
+
       mapRef.current?.remove();
       mapRef.current = null;
+
       setReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Update own location marker
   useEffect(() => {
     const map = mapRef.current;
+
     if (!map || !ready || !me) return;
 
     let cancelled = false;
 
     (async () => {
       const mapboxgl = (await import("mapbox-gl")).default;
+
       if (cancelled) return;
 
       if (!meMarkerRef.current) {
         const el = document.createElement("div");
+
         el.className = "pulse-me";
         el.title = "You are here";
         el.innerHTML = `<span class="pulse-me-label">You</span>📍`;
@@ -113,14 +129,17 @@ export default function WorldMap({
     };
   }, [me, ready]);
 
+  // Update peer markers
   useEffect(() => {
     const map = mapRef.current;
+
     if (!map || !ready) return;
 
     let cancelled = false;
 
     (async () => {
       const mapboxgl = (await import("mapbox-gl")).default;
+
       if (cancelled) return;
 
       const markers = markersRef.current;
@@ -133,6 +152,7 @@ export default function WorldMap({
 
         if (!marker) {
           const el = document.createElement("button");
+
           el.className = "pulse-dot";
           el.style.background = dotColor(peer.id);
           el.title = "Tap to connect";
@@ -156,9 +176,11 @@ export default function WorldMap({
         }
 
         marker.getElement().style.opacity = peer.busy ? "0.35" : "1";
+
         marker.getElement().style.cursor = peer.busy
           ? "not-allowed"
           : "pointer";
+
         marker
           .getElement()
           .setAttribute(
@@ -202,31 +224,56 @@ export default function WorldMap({
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-400/15 text-lg font-bold text-emerald-400">
           P
         </div>
+
         <div>
           <h1 className="text-lg font-bold tracking-tight text-white">
             Pulse<span className="text-emerald-400">.</span>
           </h1>
+
           <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500">
             Meet beyond boundaries
           </p>
         </div>
       </header>
 
-      {/* Online status */}
-      <div className="absolute bottom-5 left-4 z-10 flex items-center gap-3 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3 shadow-xl backdrop-blur-xl sm:bottom-6 sm:left-6">
-        <div className="relative flex h-3 w-3">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50" />
-          <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
+      {/* Online status + connection timer */}
+      <div className="absolute bottom-5 left-4 z-10 flex items-center gap-4 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3 shadow-xl backdrop-blur-xl sm:bottom-6 sm:left-6">
+        <div className="flex items-center gap-3">
+          <div className="relative flex h-3 w-3">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50" />
+            <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
+          </div>
+
+          <div>
+            <p className="text-sm font-semibold text-white">
+              {peers.length} online
+            </p>
+
+            <p className="text-[11px] text-zinc-500">
+              {availableCount} available · {busyCount} busy
+            </p>
+          </div>
         </div>
 
-        <div>
-          <p className="text-sm font-semibold text-white">
-            {peers.length} online
-          </p>
-          <p className="text-[11px] text-zinc-500">
-            {availableCount} available · {busyCount} busy
-          </p>
-        </div>
+        {connectionDuration > 0 && (
+          <>
+            <div className="h-8 w-px bg-white/10" />
+
+            <div className="flex items-center gap-2">
+              <span className="text-emerald-400">◷</span>
+
+              <div>
+                <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                  Connected
+                </p>
+
+                <p className="font-mono text-sm font-semibold tabular-nums text-emerald-400">
+                  {formattedDuration}
+                </p>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Map legend */}
@@ -240,10 +287,12 @@ export default function WorldMap({
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
             Available
           </div>
+
           <div className="flex items-center gap-2 text-xs text-zinc-300">
             <span className="h-2.5 w-2.5 rounded-full bg-zinc-500 opacity-50" />
             Busy
           </div>
+
           <div className="flex items-center gap-2 text-xs text-zinc-300">
             <span className="text-sm">📍</span>
             Your location
@@ -251,6 +300,7 @@ export default function WorldMap({
         </div>
       </div>
 
+      {/* Connection notice */}
       {!canConnect && (
         <div className="absolute left-1/2 top-6 z-10 -translate-x-1/2 rounded-full border border-amber-400/20 bg-zinc-950/90 px-4 py-2 text-xs font-medium text-amber-300 shadow-lg backdrop-blur-xl">
           Finish your current connection first

@@ -64,7 +64,7 @@ export default function EntryGate({
         </h1>
 
         <p className="mx-auto mt-5 max-w-sm text-base leading-7 text-zinc-400">
-          A living map of anonymous strangers. Explore the world, discover who's
+          A living map of anonymous strangers. Explore the world, discover who&apos;s
           nearby, and start a conversation.
         </p>
 

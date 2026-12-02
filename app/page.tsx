@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AlertCircle, LoaderCircle, Video, X } from "lucide-react";
+
 import EntryGate from "./components/EntryGate";
 import WorldMap from "./components/WorldMap";
 import ConnectionPrompt from "./components/ConnectionPrompt";
 import ChatPanel, { type ChatMessage } from "./components/ChatPanel";
 import VideoPanel from "./components/VideoPanel";
+
 import { createSession, join, leave, poll, sendSignal } from "@/lib/api";
 import { PeerSession, type DescType, type PeerControl } from "@/lib/webrtc";
 import { POLL_INTERVAL_MS } from "@/lib/presence";
@@ -57,10 +60,19 @@ export default function Home() {
   const peerRef = useRef<PeerSession | null>(null);
   const msgId = useRef(0);
   const requestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function showNotice(text: string) {
     setNotice(text);
-    window.setTimeout(() => setNotice(null), 3500);
+
+    if (noticeTimer.current) {
+      clearTimeout(noticeTimer.current);
+    }
+
+    noticeTimer.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimer.current = null;
+    }, 3500);
   }
 
   async function sendSignalSafely(
@@ -454,6 +466,13 @@ export default function Home() {
     };
   }, [phase]);
 
+  useEffect(() => {
+    return () => {
+      if (requestTimer.current) clearTimeout(requestTimer.current);
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    };
+  }, []);
+
   async function handleReady(lat: number, lng: number) {
     await createSession();
     await join(lat, lng);
@@ -477,24 +496,78 @@ export default function Home() {
         canConnect={conn.kind === "idle"}
       />
 
+      {/* Notification */}
       {notice && (
-        <div className="absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-full bg-zinc-800/90 px-4 py-2 text-sm text-zinc-100 shadow-lg backdrop-blur">
-          {notice}
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute left-1/2 top-20 z-30 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 animate-in fade-in slide-in-from-top-3 duration-300"
+        >
+          <div className="flex items-start gap-4 rounded-2xl border border-red-400/20 bg-zinc-900/95 p-4 text-zinc-100 shadow-2xl shadow-black/30 backdrop-blur-xl">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-red-400/20 bg-red-400/10">
+              <AlertCircle className="size-5 text-red-400" />
+            </div>
+
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className="text-sm font-semibold tracking-tight">
+                Connection update
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-zinc-400">
+                {notice}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+
+                if (noticeTimer.current) {
+                  clearTimeout(noticeTimer.current);
+                  noticeTimer.current = null;
+                }
+              }}
+              aria-label="Dismiss notification"
+              className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/10 hover:text-zinc-200"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </div>
       )}
 
+      {/* Outgoing connection request */}
       {conn.kind === "requesting" && (
-        <div className="absolute left-1/2 top-20 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full bg-zinc-800/90 px-4 py-2 text-sm text-zinc-100 shadow-lg backdrop-blur">
-          <span>Requesting connection…</span>
-          <button
-            onClick={cancelRequest}
-            className="rounded-full bg-zinc-700 px-3 py-1 text-xs hover:bg-zinc-600"
-          >
-            Cancel
-          </button>
+        <div className="absolute left-1/2 top-20 z-30 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 animate-in fade-in slide-in-from-top-3 duration-300">
+          <div className="rounded-2xl border border-white/10 bg-zinc-900/95 p-5 text-zinc-100 shadow-2xl shadow-black/30 backdrop-blur-xl">
+            <div className="flex items-center gap-4">
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10">
+                <LoaderCircle className="size-5 animate-spin text-emerald-400" />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold tracking-tight">
+                  Requesting connection
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                  Waiting for the stranger to respond...
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={cancelRequest}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <X className="size-4" />
+              Cancel request
+            </button>
+          </div>
         </div>
       )}
 
+      {/* Incoming connection request */}
       {conn.kind === "incoming" && (
         <ConnectionPrompt
           title="A stranger wants to connect"
@@ -505,6 +578,7 @@ export default function Home() {
         />
       )}
 
+      {/* Chat */}
       {inChat && (
         <ChatPanel
           messages={messages}
@@ -519,12 +593,29 @@ export default function Home() {
         />
       )}
 
+      {/* Outgoing video request */}
       {video === "requesting" && (
-        <div className="absolute bottom-24 left-1/2 z-30 -translate-x-1/2 rounded-full bg-zinc-800/90 px-4 py-2 text-sm text-zinc-100 shadow-lg backdrop-blur">
-          Waiting for stranger to accept video…
+        <div className="absolute bottom-24 left-1/2 z-30 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 animate-in fade-in slide-in-from-bottom-3 duration-300">
+          <div className="flex items-center gap-4 rounded-2xl border border-white/10 bg-zinc-900/95 p-4 text-zinc-100 shadow-2xl shadow-black/30 backdrop-blur-xl">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10">
+              <Video className="size-5 text-emerald-400" />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold tracking-tight">
+                Video call requested
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                Waiting for the stranger to accept...
+              </p>
+            </div>
+
+            <LoaderCircle className="size-5 shrink-0 animate-spin text-emerald-400" />
+          </div>
         </div>
       )}
 
+      {/* Incoming video request */}
       {video === "incoming" && (
         <ConnectionPrompt
           title="Start video call?"
@@ -536,6 +627,7 @@ export default function Home() {
         />
       )}
 
+      {/* Active video call */}
       {video === "active" && (
         <VideoPanel
           localStream={localStream}

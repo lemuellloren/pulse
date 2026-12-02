@@ -1,4 +1,3 @@
-
 import type { PollResponse, SignalType } from "@/lib/types";
 
 // Create or reuse the server-managed session cookie.
@@ -48,16 +47,30 @@ export async function sendSignal(
   });
 
   if (!res.ok) {
-    throw new Error(`signal failed: ${res.status}`);
+    let detail = "";
+
+    try {
+      const data = await res.json();
+      detail = data.error ?? "";
+    } catch {
+      detail = await res.text().catch(() => "");
+    }
+
+    throw new Error(
+      `signal failed: ${res.status}${detail ? ` - ${detail}` : ""}`,
+    );
   }
 }
 
 // Fire-and-forget leave that survives the tab closing.
 export function leave(): void {
   if (typeof navigator !== "undefined" && navigator.sendBeacon) {
-    navigator.sendBeacon("/api/leave", new Blob([], {
-      type: "application/json",
-    }));
+    navigator.sendBeacon(
+      "/api/leave",
+      new Blob([], {
+        type: "application/json",
+      }),
+    );
   } else {
     void fetch("/api/leave", {
       method: "POST",

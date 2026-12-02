@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Video, PhoneOff } from "lucide-react";
 
 export interface ChatMessage {
   id: number;
@@ -65,19 +66,19 @@ export default function ChatPanel({
             type="button"
             onClick={onStartVideo}
             disabled={!connected || videoBusy}
-            aria-label={
-              videoBusy ? "Video request in progress" : "Start video call"
-            }
-            className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-300 transition hover:border-emerald-400/30 hover:bg-emerald-400/10 hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="Start video call"
+            className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-300 transition hover:border-emerald-400/30 hover:bg-emerald-400/10 hover:text-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {videoBusy ? "Waiting…" : "Video"}
+            <Video size={16} aria-hidden="true" />
+            Video
           </button>
 
           <button
             type="button"
             onClick={onEnd}
-            className="rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-sm font-medium text-red-300 transition hover:bg-red-400/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+            className="flex items-center gap-2 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-sm font-medium text-red-300 transition hover:bg-red-400/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
           >
+            <PhoneOff size={16} aria-hidden="true" />
             End
           </button>
         </div>

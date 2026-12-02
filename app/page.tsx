@@ -9,7 +9,7 @@ import VideoPanel from "./components/VideoPanel";
 import { createSession, join, leave, poll, sendSignal } from "@/lib/api";
 import { PeerSession, type DescType, type PeerControl } from "@/lib/webrtc";
 import { POLL_INTERVAL_MS } from "@/lib/presence";
-import { type PeerDot, type SignalMsg } from "@/lib/types";
+import { type PeerDot, type SignalMsg, type SignalType } from "@/lib/types";
 
 type Conn =
   | { kind: "idle" }
@@ -36,13 +36,19 @@ export default function Home() {
 
   const [conn, _setConn] = useState<Conn>({ kind: "idle" });
   const connRef = useRef<Conn>(conn);
+
   const setConn = (c: Conn) => {
     connRef.current = c;
     _setConn(c);
   };
 
+  function getCurrentConn(): Conn {
+    return connRef.current;
+  }
+
   const [video, _setVideo] = useState<VideoState>("none");
   const videoRef = useRef<VideoState>(video);
+
   const setVideo = (v: VideoState) => {
     videoRef.current = v;
     _setVideo(v);
@@ -57,68 +63,109 @@ export default function Home() {
     window.setTimeout(() => setNotice(null), 3500);
   }
 
+  async function sendSignalSafely(
+    peerId: string,
+    type: SignalType,
+    payload?: string,
+  ): Promise<boolean> {
+    try {
+      await sendSignal(peerId, type, payload);
+      return true;
+    } catch (error) {
+      console.warn(`[Signal] ${type} failed:`, error);
+      return false;
+    }
+  }
+
   function addMessage(mine: boolean, text: string) {
     setMessages((prev) => [...prev, { id: msgId.current++, mine, text }]);
   }
 
   function teardown(message?: string) {
-    if (requestTimer.current) clearTimeout(requestTimer.current);
+    if (requestTimer.current) {
+      clearTimeout(requestTimer.current);
+      requestTimer.current = null;
+    }
+
     peerRef.current?.close();
     peerRef.current = null;
+
     setLocalStream(null);
     setRemoteStream(null);
     setVideo("none");
     setMessages([]);
     setConn({ kind: "idle" });
+
     if (message) showNotice(message);
   }
 
   function startPeer(peerId: string, initiator: boolean) {
     const ps = new PeerSession(initiator, {
       onSignal: (type: DescType, payload: string) => {
-        void sendSignal(peerId, type, payload);
+        void sendSignalSafely(peerId, type, payload);
       },
+
       onChat: (text) => addMessage(false, text),
+
       onControl: (ctrl) => handleControl(ctrl),
+
       onRemoteStream: (stream) => setRemoteStream(stream),
+
       onConnectionState: (state) => {
-        if (state === "failed") {
+        if (state === "failed" && peerRef.current === ps) {
           teardown("Connection failed (network).");
         }
       },
+
       onChannelOpen: () => {
-        setConn({ kind: "connected", peerId });
+        if (peerRef.current === ps) {
+          setConn({ kind: "connected", peerId });
+        }
       },
     });
+
     peerRef.current = ps;
   }
 
   function handleControl(ctrl: PeerControl) {
     const ps = peerRef.current;
+
     switch (ctrl) {
       case "video-request":
-        if (videoRef.current === "none") setVideo("incoming");
+        if (videoRef.current === "none") {
+          setVideo("incoming");
+        }
         break;
+
       case "video-accept":
         if (videoRef.current === "requesting" && ps) {
           ps.startVideo()
             .then((stream) => {
+              if (peerRef.current !== ps) {
+                stream.getTracks().forEach((track) => track.stop());
+                return;
+              }
+
               setLocalStream(stream);
               setVideo("active");
             })
             .catch(() => {
+              if (peerRef.current !== ps) return;
+
               setVideo("none");
               ps.sendControl("video-end");
               showNotice("Camera unavailable.");
             });
         }
         break;
+
       case "video-decline":
         if (videoRef.current === "requesting") {
           setVideo("none");
           showNotice("Video declined.");
         }
         break;
+
       case "video-end":
         ps?.stopVideo();
         setLocalStream(null);
@@ -128,52 +175,100 @@ export default function Home() {
     }
   }
 
-  function requestConnection(peerId: string) {
-    if (connRef.current.kind !== "idle") return;
+  async function requestConnection(peerId: string) {
+    if (getCurrentConn().kind !== "idle") return;
+
     setConn({ kind: "requesting", peerId });
-    void sendSignal(peerId, "request");
+
+    const sent = await sendSignalSafely(peerId, "request");
+
+    if (!sent) {
+      const current = getCurrentConn();
+
+      if (current.kind === "requesting" && current.peerId === peerId) {
+        teardown("Unable to send connection request. Please try again.");
+      }
+
+      return;
+    }
+
+    const current = getCurrentConn();
+
+    if (current.kind !== "requesting" || current.peerId !== peerId) {
+      return;
+    }
+
     requestTimer.current = setTimeout(() => {
-      if (
-        connRef.current.kind === "requesting" &&
-        connRef.current.peerId === peerId
-      ) {
-        void sendSignal(peerId, "end");
+      const latest = getCurrentConn();
+
+      if (latest.kind === "requesting" && latest.peerId === peerId) {
+        void sendSignalSafely(peerId, "end");
         teardown("No answer.");
       }
     }, REQUEST_TIMEOUT_MS);
   }
 
   function cancelRequest() {
-    if (connRef.current.kind === "requesting") {
-      void sendSignal(connRef.current.peerId, "end");
+    const current = getCurrentConn();
+
+    if (current.kind === "requesting") {
+      void sendSignalSafely(current.peerId, "end");
     }
+
     teardown();
   }
 
-  function acceptIncoming() {
-    if (connRef.current.kind !== "incoming") return;
-    const peerId = connRef.current.peerId;
+  async function acceptIncoming() {
+    const current = getCurrentConn();
+
+    if (current.kind !== "incoming") return;
+
+    const peerId = current.peerId;
+    const accepted = await sendSignalSafely(peerId, "accept");
+
+    if (!accepted) {
+      const latest = getCurrentConn();
+
+      if (latest.kind === "incoming" && latest.peerId === peerId) {
+        teardown("Unable to accept connection. Please try again.");
+      }
+
+      return;
+    }
+
+    const latest = getCurrentConn();
+
+    if (latest.kind !== "incoming" || latest.peerId !== peerId) {
+      return;
+    }
+
     startPeer(peerId, false);
-    void sendSignal(peerId, "accept");
     setConn({ kind: "connecting", peerId });
   }
 
   function declineIncoming() {
-    if (connRef.current.kind !== "incoming") return;
-    void sendSignal(connRef.current.peerId, "decline");
+    const current = getCurrentConn();
+    if (current.kind !== "incoming") return;
+
+    const peerId = current.peerId;
+
     setConn({ kind: "idle" });
+    void sendSignalSafely(peerId, "decline");
   }
 
   function endConnection() {
-    const c = connRef.current;
-    if (c.kind === "connecting" || c.kind === "connected") {
-      void sendSignal(c.peerId, "end");
+    const current = getCurrentConn();
+
+    if (current.kind === "connecting" || current.kind === "connected") {
+      void sendSignalSafely(current.peerId, "end");
     }
+
     teardown();
   }
 
   function startVideoRequest() {
     if (videoRef.current !== "none" || !peerRef.current) return;
+
     setVideo("requesting");
     peerRef.current.sendControl("video-request");
   }
@@ -181,13 +276,21 @@ export default function Home() {
   function acceptVideo() {
     const ps = peerRef.current;
     if (!ps) return;
+
     ps.startVideo()
       .then((stream) => {
+        if (peerRef.current !== ps) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
         setLocalStream(stream);
         ps.sendControl("video-accept");
         setVideo("active");
       })
       .catch(() => {
+        if (peerRef.current !== ps) return;
+
         ps.sendControl("video-decline");
         setVideo("none");
         showNotice("Camera unavailable.");
@@ -201,8 +304,10 @@ export default function Home() {
 
   function endVideo() {
     const ps = peerRef.current;
+
     ps?.stopVideo();
     ps?.sendControl("video-end");
+
     setLocalStream(null);
     setRemoteStream(null);
     setVideo("none");
@@ -211,54 +316,81 @@ export default function Home() {
   function processSignal(sig: SignalMsg) {
     switch (sig.type) {
       case "request": {
-        if (connRef.current.kind === "idle") {
+        if (getCurrentConn().kind === "idle") {
           setConn({ kind: "incoming", peerId: sig.fromId });
         } else {
-          void sendSignal(sig.fromId, "decline");
+          void sendSignalSafely(sig.fromId, "decline");
         }
         break;
       }
+
       case "accept": {
-        const c = connRef.current;
-        if (c.kind === "requesting" && c.peerId === sig.fromId) {
-          if (requestTimer.current) clearTimeout(requestTimer.current);
+        const current = getCurrentConn();
+
+        if (current.kind === "requesting" && current.peerId === sig.fromId) {
+          if (requestTimer.current) {
+            clearTimeout(requestTimer.current);
+            requestTimer.current = null;
+          }
+
           startPeer(sig.fromId, true);
           setConn({ kind: "connecting", peerId: sig.fromId });
         }
         break;
       }
+
       case "decline": {
-        const c = connRef.current;
-        if (c.kind === "requesting" && c.peerId === sig.fromId) {
-          if (requestTimer.current) clearTimeout(requestTimer.current);
+        const current = getCurrentConn();
+
+        if (current.kind === "requesting" && current.peerId === sig.fromId) {
+          if (requestTimer.current) {
+            clearTimeout(requestTimer.current);
+            requestTimer.current = null;
+          }
+
           teardown("Request declined.");
         }
         break;
       }
+
       case "offer":
       case "answer":
       case "ice": {
-        const c = connRef.current;
+        const current = getCurrentConn();
+
         const peerId =
-          c.kind === "connecting" || c.kind === "connected" ? c.peerId : null;
-        if (peerRef.current && peerId === sig.fromId) {
-          void peerRef.current.handleSignal(
-            sig.type as DescType,
-            sig.payload ?? "",
-          );
+          current.kind === "connecting" || current.kind === "connected"
+            ? current.peerId
+            : null;
+
+        const ps = peerRef.current;
+
+        if (ps && peerId === sig.fromId) {
+          void ps
+            .handleSignal(sig.type as DescType, sig.payload ?? "")
+            .catch((error) => {
+              if (peerRef.current === ps) {
+                console.warn("[WebRTC] Failed to process signal:", error);
+              }
+            });
         }
         break;
       }
+
       case "end": {
-        const c = connRef.current;
+        const current = getCurrentConn();
+
         if (
-          (c.kind === "incoming" ||
-            c.kind === "connecting" ||
-            c.kind === "connected") &&
-          c.peerId === sig.fromId
+          (current.kind === "incoming" ||
+            current.kind === "connecting" ||
+            current.kind === "connected") &&
+          current.peerId === sig.fromId
         ) {
-          if (c.kind === "incoming") setConn({ kind: "idle" });
-          else teardown("Stranger disconnected.");
+          if (current.kind === "incoming") {
+            setConn({ kind: "idle" });
+          } else {
+            teardown("Stranger disconnected.");
+          }
         }
         break;
       }
@@ -266,37 +398,56 @@ export default function Home() {
   }
 
   const processSignalRef = useRef(processSignal);
+
   useEffect(() => {
     processSignalRef.current = processSignal;
   });
 
   useEffect(() => {
     if (phase !== "live") return;
+
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = async () => {
       try {
         const data = await poll();
+
         if (!active) return;
+
         setPeers(data.peers);
-        for (const s of data.signals) processSignalRef.current(s);
-      } catch {}
-      if (active) timer = setTimeout(tick, POLL_INTERVAL_MS);
+
+        for (const signal of data.signals) {
+          processSignalRef.current(signal);
+        }
+      } catch (error) {
+        if (active) {
+          console.warn("[Poll] Failed:", error);
+        }
+      }
+
+      if (active) {
+        timer = setTimeout(tick, POLL_INTERVAL_MS);
+      }
     };
-    tick();
+
+    void tick();
 
     return () => {
       active = false;
+
       if (timer) clearTimeout(timer);
     };
   }, [phase]);
 
   useEffect(() => {
     if (phase !== "live") return;
+
     const onLeave = () => leave();
+
     window.addEventListener("pagehide", onLeave);
     window.addEventListener("beforeunload", onLeave);
+
     return () => {
       window.removeEventListener("pagehide", onLeave);
       window.removeEventListener("beforeunload", onLeave);
@@ -306,6 +457,7 @@ export default function Home() {
   async function handleReady(lat: number, lng: number) {
     await createSession();
     await join(lat, lng);
+
     setMyLocation({ lat, lng });
     setPhase("live");
   }
